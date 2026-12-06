@@ -42,6 +42,25 @@ app = Flask(__name__)
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", secrets.token_hex(32))
 socketio = SocketIO(app, async_mode="threading")
 
+
+class _WebSocketHinterProxy:
+    """Traefik (der Proxy von Coolify) meldet WebSocket-Anfragen mit „X-Forwarded-Proto: wss“. Socket.IO vergleicht
+    dann „wss://domain“ mit der Herkunft des Browsers „https://domain“, lehnt ab („Not an accepted origin“) und alles
+    läuft nur über Polling. Hier wird wss/ws als https/http gelesen – vor Socket.IO, ohne Einstellung in Coolify."""
+
+    def __init__(self, wsgi):
+        self.wsgi = wsgi
+
+    def __call__(self, environ, start_response):
+        proto = environ.get('HTTP_X_FORWARDED_PROTO')
+        if proto:
+            environ['HTTP_X_FORWARDED_PROTO'] = ','.join(
+                {'wss': 'https', 'ws': 'http'}.get(p.strip().lower(), p.strip()) for p in proto.split(','))
+        return self.wsgi(environ, start_response)
+
+
+app.wsgi_app = _WebSocketHinterProxy(app.wsgi_app)   # umschließt auch die Socket.IO-Middleware
+
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 DAILY_TOKEN_LIMIT = int(os.getenv("DAILY_TOKEN_LIMIT", "50000"))
 LEHRER_PASSWORD = os.getenv("LEHRER_PASSWORD", "wechseln")
